@@ -91,6 +91,40 @@ const character = createCharacter(0x4d7cfe);
 character.position.set(0, 0, 0);
 scene.add(character);
 
+// --- Speech bubbles: HTML overlays positioned each frame by projecting a
+// character's 3D position to screen space. Shown for BUBBLE_DURATION_MS then hidden.
+const BUBBLE_DURATION_MS = 10000;
+const bubbleProjection = new THREE.Vector3();
+
+function createBubble() {
+  const el = document.createElement('div');
+  el.style.cssText =
+    'position:fixed;transform:translate(-50%,-100%);background:#fff;color:#111;' +
+    'font:12px monospace;padding:6px 10px;border-radius:10px;max-width:220px;' +
+    'white-space:pre-wrap;word-break:break-word;pointer-events:none;display:none;' +
+    'z-index:7;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
+  document.body.appendChild(el);
+  return { el, hideTimer: null };
+}
+
+function showBubble(bubble, text) {
+  bubble.el.textContent = text;
+  bubble.el.style.display = 'block';
+  clearTimeout(bubble.hideTimer);
+  bubble.hideTimer = setTimeout(() => {
+    bubble.el.style.display = 'none';
+  }, BUBBLE_DURATION_MS);
+}
+
+function updateBubblePosition(bubble, position) {
+  if (bubble.el.style.display === 'none') return;
+  bubbleProjection.set(position.x, position.y + 2.6, position.z).project(camera);
+  bubble.el.style.left = `${(bubbleProjection.x * 0.5 + 0.5) * window.innerWidth}px`;
+  bubble.el.style.top = `${(-bubbleProjection.y * 0.5 + 0.5) * window.innerHeight}px`;
+}
+
+const localBubble = createBubble();
+
 // --- Remote players (other people in the room), keyed by server-assigned player number.
 const remotePlayers = new Map();
 
@@ -99,7 +133,7 @@ function addRemotePlayer(num) {
   const group = createCharacter(0xe74c3c);
   group.add(createLabel(`Player ${num}`));
   scene.add(group);
-  remotePlayers.set(num, { group, target: { x: 0, z: 0, rotY: 0 } });
+  remotePlayers.set(num, { group, target: { x: 0, z: 0, rotY: 0 }, bubble: createBubble() });
   updateRoomStatus();
 }
 
@@ -107,17 +141,25 @@ function removeRemotePlayer(num) {
   const rp = remotePlayers.get(num);
   if (!rp) return;
   scene.remove(rp.group);
+  clearTimeout(rp.bubble.hideTimer);
+  rp.bubble.el.remove();
   remotePlayers.delete(num);
   updateRoomStatus();
 }
 
 // --- Input
 const keys = { w: false, a: false, s: false, d: false };
+function isTypingInField() {
+  const tag = document.activeElement && document.activeElement.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA';
+}
 window.addEventListener('keydown', (e) => {
+  if (isTypingInField()) return;
   const k = e.key.toLowerCase();
   if (k in keys) keys[k] = true;
 });
 window.addEventListener('keyup', (e) => {
+  if (isTypingInField()) return;
   const k = e.key.toLowerCase();
   if (k in keys) keys[k] = false;
 });
@@ -207,6 +249,10 @@ function animate() {
 
   updateCamera();
   renderer.render(scene, camera);
+
+  updateBubblePosition(localBubble, character.position);
+  for (const rp of remotePlayers.values()) updateBubblePosition(rp.bubble, rp.group.position);
+
   requestAnimationFrame(animate);
 }
 
@@ -249,6 +295,40 @@ copyBtn.addEventListener('click', () => {
   navigator.clipboard.writeText(linkInput.value);
   copyBtn.textContent = 'Copied!';
   setTimeout(() => (copyBtn.textContent = 'Copy link'), 1500);
+});
+
+// --- Chat: log panel + send wiring. Bubbles are shown via showBubble() above.
+const chatLogEl = document.getElementById('chat-log');
+const chatLogToggle = document.getElementById('chat-log-toggle');
+const chatInput = document.getElementById('chat-input');
+const chatSendBtn = document.getElementById('chat-send');
+
+chatLogToggle.addEventListener('click', () => {
+  chatLogEl.style.display = chatLogEl.style.display === 'none' ? 'block' : 'none';
+});
+
+function addChatLogEntry(playerLabel, text) {
+  const div = document.createElement('div');
+  div.style.marginBottom = '4px';
+  div.textContent = `${playerLabel}: ${text}`;
+  chatLogEl.appendChild(div);
+  chatLogEl.scrollTop = chatLogEl.scrollHeight;
+}
+
+function sendChatMessage() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  chatInput.value = '';
+  addChatLogEntry(myPlayerNumber ? `Player ${myPlayerNumber}` : 'You', text);
+  showBubble(localBubble, text);
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'chat', text }));
+  }
+}
+
+chatSendBtn.addEventListener('click', sendChatMessage);
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') sendChatMessage();
 });
 
 let myPlayerNumber = null;
@@ -313,6 +393,12 @@ function connect() {
       case 'room_full':
         statusEl.textContent = `Room ${roomCode} is full (2 players max)`;
         break;
+      case 'chat': {
+        addChatLogEntry(`Player ${msg.playerNumber}`, msg.text);
+        const rp = remotePlayers.get(msg.playerNumber);
+        if (rp) showBubble(rp.bubble, msg.text);
+        break;
+      }
     }
   });
 
