@@ -85,6 +85,12 @@ wss.on('connection', (ws) => {
     if (msg.type === 'move' && room) {
       broadcast(room, { type: 'move', playerNumber, x: msg.x, z: msg.z, rotY: msg.rotY }, ws);
     }
+
+    if (msg.type === 'chat' && room) {
+      const text = String(msg.text || '').slice(0, 200).trim();
+      if (!text) return;
+      broadcast(room, { type: 'chat', playerNumber, text }, ws);
+    }
   });
 
   ws.on('close', () => {
