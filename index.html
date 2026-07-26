@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <title>test-game</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet" />
   <style>
     html, body { margin: 0; height: 100%; background: #1a1a2e; overflow: hidden; }
     canvas {
@@ -22,9 +25,67 @@
       opacity: 0.7;
       pointer-events: none;
     }
+    #onboarding {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      background: rgba(10, 10, 20, 0.78);
+    }
+    #onboarding-title {
+      font-family: 'Press Start 2P', monospace;
+      font-size: clamp(28px, 7vw, 48px);
+      color: #fff;
+      letter-spacing: 2px;
+      text-shadow: 4px 4px 0 #e74c3c, 8px 8px 0 rgba(0, 0, 0, 0.4);
+      text-align: center;
+    }
+    #onboarding-form {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    #username-input {
+      font-family: monospace;
+      font-size: 16px;
+      padding: 10px 14px;
+      width: 240px;
+      text-align: center;
+      background: #111;
+      color: #eee;
+      border: 2px solid #fff;
+      border-radius: 4px;
+    }
+    #play-button {
+      font-family: 'Press Start 2P', monospace;
+      font-size: 14px;
+      padding: 14px 30px;
+      background: #e74c3c;
+      color: #fff;
+      border: 3px solid #fff;
+      border-radius: 4px;
+      cursor: pointer;
+      animation: play-pulse 1.4s ease-in-out infinite;
+    }
+    @keyframes play-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
   </style>
 </head>
 <body>
+  <div id="onboarding">
+    <div id="onboarding-title">test-game</div>
+    <div id="onboarding-form">
+      <input id="username-input" maxlength="16" placeholder="Enter your name" autocomplete="off" />
+      <button id="play-button">PLAY</button>
+    </div>
+  </div>
   <div id="hint">WASD to move</div>
   <div id="joystick-zone" style="position:fixed;right:24px;bottom:80px;width:300px;height:300px;z-index:5;display:none;"></div>
   <div id="room-ui" style="position:fixed;top:12px;left:12px;color:#eee;font:12px monospace;background:rgba(0,0,0,0.45);padding:8px 10px;border-radius:4px;display:flex;gap:6px;align-items:center;">
