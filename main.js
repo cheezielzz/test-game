@@ -3,9 +3,9 @@ import nipplejs from 'nipplejs';
 
 // --- Retro look: render at a low internal resolution, then let CSS scale it up
 // blocky (see image-rendering: pixelated in index.html). Lower = chunkier pixels.
-const PIXEL_SCALE = 3;
+const PIXEL_SCALE = 1;
 
-const GROUND_SIZE = 24;
+const GROUND_SIZE = 44;
 const MOVE_SPEED = 6; // world units per second
 
 const scene = new THREE.Scene();
@@ -66,40 +66,85 @@ function createCharacter(bodyColor) {
   return group;
 }
 
-function createLabel(text) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  ctx.font = 'bold 40px monospace';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 32);
+// --- Nameplates: HTML overlays positioned each frame by projecting a
+// character's 3D position to screen space. Plain WebGL canvas text at this
+// small on-screen size gets destroyed by the browser's pixelated upscaling
+// (see index.html's `image-rendering: pixelated`), so real DOM text is used instead.
+const nameplateProjection = new THREE.Vector3();
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.minFilter = THREE.NearestFilter;
-  texture.magFilter = THREE.NearestFilter;
+function createNameplate(text) {
+  const el = document.createElement('div');
+  el.textContent = text;
+  el.style.cssText =
+    'position:fixed;transform:translate(-50%,-100%);color:#fff;font:bold 13px monospace;' +
+    'text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000;' +
+    'pointer-events:none;white-space:nowrap;z-index:4;';
+  document.body.appendChild(el);
+  return el;
+}
 
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
-  sprite.scale.set(2, 0.5, 1);
-  sprite.position.y = 2.1;
-  return sprite;
+function updateNameplatePosition(el, position) {
+  nameplateProjection.set(position.x, position.y + 2.1, position.z).project(camera);
+  el.style.left = `${(nameplateProjection.x * 0.5 + 0.5) * window.innerWidth}px`;
+  el.style.top = `${(-nameplateProjection.y * 0.5 + 0.5) * window.innerHeight}px`;
 }
 
 const character = createCharacter(0x4d7cfe);
 character.position.set(0, 0, 0);
 scene.add(character);
 
+// --- Speech bubbles: HTML overlays positioned each frame by projecting a
+// character's 3D position to screen space. Shown for BUBBLE_DURATION_MS then hidden.
+const BUBBLE_DURATION_MS = 10000;
+const bubbleProjection = new THREE.Vector3();
+
+function createBubble() {
+  const el = document.createElement('div');
+  el.style.cssText =
+    'position:fixed;transform:translate(-50%,-100%);background:#fff;color:#111;' +
+    'font:12px monospace;padding:6px 10px;border-radius:10px;max-width:220px;' +
+    'white-space:pre-wrap;word-break:break-word;pointer-events:none;display:none;' +
+    'z-index:7;box-shadow:0 2px 6px rgba(0,0,0,0.3);';
+  document.body.appendChild(el);
+  return { el, hideTimer: null };
+}
+
+function showBubble(bubble, text) {
+  bubble.el.textContent = text;
+  bubble.el.style.display = 'block';
+  clearTimeout(bubble.hideTimer);
+  bubble.hideTimer = setTimeout(() => {
+    bubble.el.style.display = 'none';
+  }, BUBBLE_DURATION_MS);
+}
+
+function updateBubblePosition(bubble, position) {
+  if (bubble.el.style.display === 'none') return;
+  bubbleProjection.set(position.x, position.y + 3.2, position.z).project(camera);
+  bubble.el.style.left = `${(bubbleProjection.x * 0.5 + 0.5) * window.innerWidth}px`;
+  bubble.el.style.top = `${(-bubbleProjection.y * 0.5 + 0.5) * window.innerHeight}px`;
+}
+
+const localBubble = createBubble();
+
 // --- Remote players (other people in the room), keyed by server-assigned player number.
 const remotePlayers = new Map();
 
-function addRemotePlayer(num) {
+// Players otherwise all spawn at the exact same (0,0,0), which visually
+// overlaps their characters and nameplates until someone moves. Spread them out.
+function spawnOffsetFor(num) {
+  return (num - 1) * 4 - 2;
+}
+
+function addRemotePlayer(num, username) {
   if (remotePlayers.has(num) || num === myPlayerNumber) return;
   const group = createCharacter(0xe74c3c);
-  group.add(createLabel(`Player ${num}`));
+  const spawnX = spawnOffsetFor(num);
+  group.position.x = spawnX;
   scene.add(group);
-  remotePlayers.set(num, { group, target: { x: 0, z: 0, rotY: 0 } });
+  const nameplate = createNameplate(username || `Player ${num}`);
+  const bubble = createBubble();
+  remotePlayers.set(num, { group, username, nameplate, bubble, target: { x: spawnX, z: 0, rotY: 0 } });
   updateRoomStatus();
 }
 
@@ -107,17 +152,26 @@ function removeRemotePlayer(num) {
   const rp = remotePlayers.get(num);
   if (!rp) return;
   scene.remove(rp.group);
+  rp.nameplate.remove();
+  clearTimeout(rp.bubble.hideTimer);
+  rp.bubble.el.remove();
   remotePlayers.delete(num);
   updateRoomStatus();
 }
 
 // --- Input
 const keys = { w: false, a: false, s: false, d: false };
+function isTypingInField() {
+  const tag = document.activeElement && document.activeElement.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA';
+}
 window.addEventListener('keydown', (e) => {
+  if (isTypingInField()) return;
   const k = e.key.toLowerCase();
   if (k in keys) keys[k] = true;
 });
 window.addEventListener('keyup', (e) => {
+  if (isTypingInField()) return;
   const k = e.key.toLowerCase();
   if (k in keys) keys[k] = false;
 });
@@ -179,12 +233,14 @@ function animate() {
   updateCameraBasis();
 
   moveDir.set(0, 0, 0);
-  if (keys.w) moveDir.add(camForward);
-  if (keys.s) moveDir.sub(camForward);
-  if (keys.d) moveDir.add(camRight);
-  if (keys.a) moveDir.sub(camRight);
-  moveDir.addScaledVector(camForward, analogInput.y);
-  moveDir.addScaledVector(camRight, analogInput.x);
+  if (onboardingComplete) {
+    if (keys.w) moveDir.add(camForward);
+    if (keys.s) moveDir.sub(camForward);
+    if (keys.d) moveDir.add(camRight);
+    if (keys.a) moveDir.sub(camRight);
+    moveDir.addScaledVector(camForward, analogInput.y);
+    moveDir.addScaledVector(camRight, analogInput.x);
+  }
 
   if (moveDir.lengthSq() > 0) {
     if (moveDir.length() > 1) moveDir.normalize();
@@ -207,6 +263,14 @@ function animate() {
 
   updateCamera();
   renderer.render(scene, camera);
+
+  if (localNameplate) updateNameplatePosition(localNameplate, character.position);
+  updateBubblePosition(localBubble, character.position);
+  for (const rp of remotePlayers.values()) {
+    updateNameplatePosition(rp.nameplate, rp.group.position);
+    updateBubblePosition(rp.bubble, rp.group.position);
+  }
+
   requestAnimationFrame(animate);
 }
 
@@ -251,12 +315,49 @@ copyBtn.addEventListener('click', () => {
   setTimeout(() => (copyBtn.textContent = 'Copy link'), 1500);
 });
 
+// --- Chat: log panel + send wiring. Bubbles are shown via showBubble() above.
+const chatLogEl = document.getElementById('chat-log');
+const chatLogToggle = document.getElementById('chat-log-toggle');
+const chatInput = document.getElementById('chat-input');
+const chatSendBtn = document.getElementById('chat-send');
+
+chatLogToggle.addEventListener('click', () => {
+  chatLogEl.style.display = chatLogEl.style.display === 'none' ? 'block' : 'none';
+});
+
+function addChatLogEntry(playerLabel, text) {
+  const div = document.createElement('div');
+  div.style.marginBottom = '4px';
+  div.textContent = `${playerLabel}: ${text}`;
+  chatLogEl.appendChild(div);
+  chatLogEl.scrollTop = chatLogEl.scrollHeight;
+}
+
+function sendChatMessage() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  chatInput.value = '';
+  addChatLogEntry(myUsername, text);
+  showBubble(localBubble, text);
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'chat', text }));
+  }
+}
+
+chatSendBtn.addEventListener('click', sendChatMessage);
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') sendChatMessage();
+});
+
+let myUsername = '';
+let onboardingComplete = false;
 let myPlayerNumber = null;
+let localNameplate = null;
 
 function updateRoomStatus() {
   const count = 1 + remotePlayers.size;
   statusEl.textContent = myPlayerNumber
-    ? `Room ${roomCode} · you're Player ${myPlayerNumber} · ${count}/2 connected`
+    ? `Room ${roomCode} · you're ${myUsername} · ${count}/2 connected`
     : `Room ${roomCode} · connecting…`;
 }
 updateRoomStatus();
@@ -284,7 +385,7 @@ function connect() {
   socket = new WebSocket(proto + window.location.host);
 
   socket.addEventListener('open', () => {
-    socket.send(JSON.stringify({ type: 'join', room: roomCode }));
+    socket.send(JSON.stringify({ type: 'join', room: roomCode, username: myUsername }));
   });
 
   socket.addEventListener('message', (event) => {
@@ -292,11 +393,12 @@ function connect() {
     switch (msg.type) {
       case 'joined':
         myPlayerNumber = msg.playerNumber;
-        msg.others.forEach(addRemotePlayer);
+        character.position.x = spawnOffsetFor(myPlayerNumber);
+        msg.others.forEach((o) => addRemotePlayer(o.playerNumber, o.username));
         updateRoomStatus();
         break;
       case 'player_joined':
-        addRemotePlayer(msg.playerNumber);
+        addRemotePlayer(msg.playerNumber, msg.username);
         break;
       case 'player_left':
         removeRemotePlayer(msg.playerNumber);
@@ -313,6 +415,12 @@ function connect() {
       case 'room_full':
         statusEl.textContent = `Room ${roomCode} is full (2 players max)`;
         break;
+      case 'chat': {
+        const rp = remotePlayers.get(msg.playerNumber);
+        addChatLogEntry((rp && rp.username) || `Player ${msg.playerNumber}`, msg.text);
+        if (rp) showBubble(rp.bubble, msg.text);
+        break;
+      }
     }
   });
 
@@ -321,7 +429,34 @@ function connect() {
   });
 }
 
-connect();
+// --- Onboarding: title screen shown over the already-running scene. Movement
+// and the multiplayer connection are both held off until the player submits a name.
+const onboardingEl = document.getElementById('onboarding');
+const usernameInput = document.getElementById('username-input');
+const playButton = document.getElementById('play-button');
+
+usernameInput.value = localStorage.getItem('test-game-username') || '';
+usernameInput.focus();
+
+function startGame() {
+  const name = usernameInput.value.trim();
+  if (!name) {
+    usernameInput.focus();
+    return;
+  }
+  myUsername = name;
+  localStorage.setItem('test-game-username', name);
+  localNameplate = createNameplate(myUsername);
+  onboardingEl.style.display = 'none';
+  onboardingComplete = true;
+  connect();
+}
+
+playButton.addEventListener('click', startGame);
+usernameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') startGame();
+});
+
 resize();
 updateCamera();
 animate();

@@ -29,7 +29,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// room code -> Map<ws, playerNumber>
+// room code -> Map<ws, { playerNumber, username }>
 const rooms = new Map();
 
 function send(ws, msg) {
@@ -72,18 +72,26 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      const username = String(msg.username || '').slice(0, 16).trim() || 'Player';
+
       playerNumber = players.size === 0 ? 1 : 2;
       room = players;
       const others = [...players.values()];
-      players.set(ws, playerNumber);
+      players.set(ws, { playerNumber, username });
 
       send(ws, { type: 'joined', playerNumber, others });
-      broadcast(room, { type: 'player_joined', playerNumber }, ws);
+      broadcast(room, { type: 'player_joined', playerNumber, username }, ws);
       return;
     }
 
     if (msg.type === 'move' && room) {
       broadcast(room, { type: 'move', playerNumber, x: msg.x, z: msg.z, rotY: msg.rotY }, ws);
+    }
+
+    if (msg.type === 'chat' && room) {
+      const text = String(msg.text || '').slice(0, 200).trim();
+      if (!text) return;
+      broadcast(room, { type: 'chat', playerNumber, text }, ws);
     }
   });
 
