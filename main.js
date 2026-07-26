@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import nipplejs from 'nipplejs';
 
 // --- Retro look: render at a low internal resolution, then let CSS scale it up
 // blocky (see image-rendering: pixelated in index.html). Lower = chunkier pixels.
@@ -121,6 +122,38 @@ window.addEventListener('keyup', (e) => {
   if (k in keys) keys[k] = false;
 });
 
+// --- Touch controls: a draggable joystick (nipplejs) feeding the same
+// screen-relative movement as WASD, shown only on touch devices.
+const analogInput = { x: 0, y: 0 };
+const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+if (isTouchDevice) {
+  const zone = document.getElementById('joystick-zone');
+  zone.style.display = 'block';
+
+  const manager = nipplejs.create({
+    zone,
+    mode: 'static',
+    position: { left: '80px', bottom: '80px' },
+    color: '#e74c3c',
+    size: 110,
+  });
+
+  manager.on('move', (evt) => {
+    const data = evt.data;
+    const force = Math.min(data.force, 1);
+    analogInput.x = Math.cos(data.angle.radian) * force;
+    analogInput.y = Math.sin(data.angle.radian) * force;
+  });
+
+  manager.on('end', () => {
+    analogInput.x = 0;
+    analogInput.y = 0;
+  });
+
+  document.getElementById('hint').textContent = 'Drag to move';
+}
+
 // --- Camera-relative basis for screen-relative WASD movement.
 const camForward = new THREE.Vector3();
 const camRight = new THREE.Vector3();
@@ -150,9 +183,11 @@ function animate() {
   if (keys.s) moveDir.sub(camForward);
   if (keys.d) moveDir.add(camRight);
   if (keys.a) moveDir.sub(camRight);
+  moveDir.addScaledVector(camForward, analogInput.y);
+  moveDir.addScaledVector(camRight, analogInput.x);
 
   if (moveDir.lengthSq() > 0) {
-    moveDir.normalize();
+    if (moveDir.length() > 1) moveDir.normalize();
     character.position.addScaledVector(moveDir, MOVE_SPEED * dt);
     character.position.x = Math.max(-bound, Math.min(bound, character.position.x));
     character.position.z = Math.max(-bound, Math.min(bound, character.position.z));
