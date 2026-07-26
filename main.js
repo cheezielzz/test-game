@@ -134,9 +134,9 @@ if (isTouchDevice) {
   const manager = nipplejs.create({
     zone,
     mode: 'static',
-    position: { left: '80px', bottom: '80px' },
-    color: '#e74c3c',
-    size: 110,
+    position: { right: '150px', bottom: '150px' },
+    color: { back: 'rgba(255,255,255,0.35)', front: 'rgba(255,255,255,0.9)' },
+    size: 280,
   });
 
   manager.on('move', (evt) => {
