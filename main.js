@@ -1,0 +1,292 @@
+import * as THREE from 'three';
+
+// --- Retro look: render at a low internal resolution, then let CSS scale it up
+// blocky (see image-rendering: pixelated in index.html). Lower = chunkier pixels.
+const PIXEL_SCALE = 3;
+
+const GROUND_SIZE = 24;
+const MOVE_SPEED = 6; // world units per second
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1a2e);
+
+// Classic 2:1 isometric-style orthographic camera.
+const frustumSize = 12;
+const aspect = window.innerWidth / window.innerHeight;
+const camera = new THREE.OrthographicCamera(
+  (-frustumSize * aspect) / 2,
+  (frustumSize * aspect) / 2,
+  frustumSize / 2,
+  -frustumSize / 2,
+  0.1,
+  100
+);
+const isoOffset = new THREE.Vector3(10, 10, 10);
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+document.body.appendChild(renderer.domElement);
+
+// --- Lighting: flat/simple, no shadows.
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(5, 10, 7);
+scene.add(sun);
+
+// --- Ground
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE),
+  new THREE.MeshLambertMaterial({ color: 0x3a7d44 })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(GROUND_SIZE, GROUND_SIZE, 0x2a5a33, 0x2a5a33);
+grid.position.y = 0.01;
+scene.add(grid);
+
+// --- Character: simple capsule body + sphere head, flat colors.
+function createCharacter(bodyColor) {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.4, 0.6, 4, 8),
+    new THREE.MeshLambertMaterial({ color: bodyColor })
+  );
+  body.position.y = 0.7;
+  group.add(body);
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 12, 8),
+    new THREE.MeshLambertMaterial({ color: 0xffd7a8 })
+  );
+  head.position.y = 1.35;
+  group.add(head);
+
+  return group;
+}
+
+function createLabel(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.font = 'bold 40px monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 32);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+  sprite.scale.set(2, 0.5, 1);
+  sprite.position.y = 2.1;
+  return sprite;
+}
+
+const character = createCharacter(0x4d7cfe);
+character.position.set(0, 0, 0);
+scene.add(character);
+
+// --- Remote players (other people in the room), keyed by server-assigned player number.
+const remotePlayers = new Map();
+
+function addRemotePlayer(num) {
+  if (remotePlayers.has(num) || num === myPlayerNumber) return;
+  const group = createCharacter(0xe74c3c);
+  group.add(createLabel(`Player ${num}`));
+  scene.add(group);
+  remotePlayers.set(num, { group, target: { x: 0, z: 0, rotY: 0 } });
+  updateRoomStatus();
+}
+
+function removeRemotePlayer(num) {
+  const rp = remotePlayers.get(num);
+  if (!rp) return;
+  scene.remove(rp.group);
+  remotePlayers.delete(num);
+  updateRoomStatus();
+}
+
+// --- Input
+const keys = { w: false, a: false, s: false, d: false };
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k in keys) keys[k] = true;
+});
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  if (k in keys) keys[k] = false;
+});
+
+// --- Camera-relative basis for screen-relative WASD movement.
+const camForward = new THREE.Vector3();
+const camRight = new THREE.Vector3();
+function updateCameraBasis() {
+  camera.getWorldDirection(camForward);
+  camForward.y = 0;
+  camForward.normalize();
+  camRight.crossVectors(camForward, THREE.Object3D.DEFAULT_UP).normalize();
+}
+
+function updateCamera() {
+  camera.position.copy(character.position).add(isoOffset);
+  camera.lookAt(character.position);
+}
+
+const bound = GROUND_SIZE / 2 - 0.5;
+const moveDir = new THREE.Vector3();
+const clock = new THREE.Clock();
+
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.1);
+
+  updateCameraBasis();
+
+  moveDir.set(0, 0, 0);
+  if (keys.w) moveDir.add(camForward);
+  if (keys.s) moveDir.sub(camForward);
+  if (keys.d) moveDir.add(camRight);
+  if (keys.a) moveDir.sub(camRight);
+
+  if (moveDir.lengthSq() > 0) {
+    moveDir.normalize();
+    character.position.addScaledVector(moveDir, MOVE_SPEED * dt);
+    character.position.x = Math.max(-bound, Math.min(bound, character.position.x));
+    character.position.z = Math.max(-bound, Math.min(bound, character.position.z));
+
+    const targetAngle = Math.atan2(moveDir.x, moveDir.z);
+    character.rotation.y += (targetAngle - character.rotation.y) * Math.min(1, dt * 10);
+  }
+
+  for (const rp of remotePlayers.values()) {
+    const smoothing = Math.min(1, dt * 10);
+    rp.group.position.x += (rp.target.x - rp.group.position.x) * smoothing;
+    rp.group.position.z += (rp.target.z - rp.group.position.z) * smoothing;
+    rp.group.rotation.y += (rp.target.rotY - rp.group.rotation.y) * smoothing;
+  }
+
+  maybeSendPosition();
+
+  updateCamera();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+function resize() {
+  const w = Math.max(1, Math.floor(window.innerWidth / PIXEL_SCALE));
+  const h = Math.max(1, Math.floor(window.innerHeight / PIXEL_SCALE));
+  renderer.setSize(w, h, false);
+
+  const a = window.innerWidth / window.innerHeight;
+  camera.left = (-frustumSize * a) / 2;
+  camera.right = (frustumSize * a) / 2;
+  camera.top = frustumSize / 2;
+  camera.bottom = -frustumSize / 2;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+// --- Room: read the code from the URL, or create one and stamp it into the URL so it's shareable.
+function generateRoomCode(length = 6) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < length; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+const params = new URLSearchParams(window.location.search);
+let roomCode = params.get('room');
+if (!roomCode) {
+  roomCode = generateRoomCode();
+  params.set('room', roomCode);
+  window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+}
+
+const linkInput = document.getElementById('room-link');
+const copyBtn = document.getElementById('room-copy');
+const statusEl = document.getElementById('room-status');
+
+linkInput.value = window.location.href;
+copyBtn.addEventListener('click', () => {
+  navigator.clipboard.writeText(linkInput.value);
+  copyBtn.textContent = 'Copied!';
+  setTimeout(() => (copyBtn.textContent = 'Copy link'), 1500);
+});
+
+let myPlayerNumber = null;
+
+function updateRoomStatus() {
+  const count = 1 + remotePlayers.size;
+  statusEl.textContent = myPlayerNumber
+    ? `Room ${roomCode} · you're Player ${myPlayerNumber} · ${count}/2 connected`
+    : `Room ${roomCode} · connecting…`;
+}
+updateRoomStatus();
+
+// --- Networking: relay position/rotation through the WebSocket server, ~15x/sec.
+let socket = null;
+let lastSent = 0;
+const SEND_INTERVAL_MS = 66;
+
+function maybeSendPosition() {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  const now = performance.now();
+  if (now - lastSent < SEND_INTERVAL_MS) return;
+  lastSent = now;
+  socket.send(JSON.stringify({
+    type: 'move',
+    x: character.position.x,
+    z: character.position.z,
+    rotY: character.rotation.y,
+  }));
+}
+
+function connect() {
+  const proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+  socket = new WebSocket(proto + window.location.host);
+
+  socket.addEventListener('open', () => {
+    socket.send(JSON.stringify({ type: 'join', room: roomCode }));
+  });
+
+  socket.addEventListener('message', (event) => {
+    const msg = JSON.parse(event.data);
+    switch (msg.type) {
+      case 'joined':
+        myPlayerNumber = msg.playerNumber;
+        msg.others.forEach(addRemotePlayer);
+        updateRoomStatus();
+        break;
+      case 'player_joined':
+        addRemotePlayer(msg.playerNumber);
+        break;
+      case 'player_left':
+        removeRemotePlayer(msg.playerNumber);
+        break;
+      case 'move': {
+        const rp = remotePlayers.get(msg.playerNumber);
+        if (rp) {
+          rp.target.x = msg.x;
+          rp.target.z = msg.z;
+          rp.target.rotY = msg.rotY;
+        }
+        break;
+      }
+      case 'room_full':
+        statusEl.textContent = `Room ${roomCode} is full (2 players max)`;
+        break;
+    }
+  });
+
+  socket.addEventListener('close', () => {
+    statusEl.textContent = `Room ${roomCode} · disconnected`;
+  });
+}
+
+connect();
+resize();
+updateCamera();
+animate();
